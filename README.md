@@ -7,7 +7,7 @@ A PuTTY / Termius-inspired desktop SSH client with a Rust backend and a Tauri we
 - Terminal fills the main window. Saved connections, grouped by folder, live in a collapsible side panel with compact add/edit controls.
 - Ctrl+B toggles the panel, Ctrl+K opens connection search, and Ctrl+N adds a connection.
 - Saved connections with groups, search, edit and delete.
-- Password and OpenSSH/PEM private-key authentication. Saved passwords and passphrases are used automatically without a credentials prompt; stored secrets stay in Rust.
+- Password and private-key authentication with OpenSSH, PEM, and PKCS#8/DER keys (including Ed25519, RSA, and ECDSA). Saved passwords and passphrases are used automatically without a credentials prompt; stored secrets stay in Rust.
 - Native context menus: right-click a saved host to connect, enter replacement credentials, edit, or delete; right-click a terminal or tab for clipboard and session actions.
 - WebView browser context menus, autofill, and password-saving prompts are disabled on Windows.
 - Passwords and key passphrases saved in Windows Credential Manager, macOS Keychain, or Linux Secret Service. Saving fails if the credential store is unavailable; there is no plaintext fallback.

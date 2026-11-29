@@ -57,7 +57,7 @@ $('#app').innerHTML = `
   <div class="form-row"><label>Hostname / IP<input name="host" required placeholder="192.168.1.10" maxlength="253"></label><label class="port">Port<input name="port" type="number" min="1" max="65535" value="22" required></label></div>
   <div class="form-row"><label>Username<input name="username" required placeholder="root"></label><label>Group<input name="group" placeholder="Personal"></label></div>
   <label>Authentication<select name="auth"><option value="password">Password</option><option value="key">Private key</option></select></label>
-  <label id="key-field" hidden>Private key path<input name="keyPath" placeholder="C:\\Users\\you\\.ssh\\id_ed25519"><small>OpenSSH or PEM private key. The file stays on your disk.</small></label>
+  <label id="key-field" hidden>Private key path<input name="keyPath" placeholder="C:\\Users\\you\\.ssh\\id_ed25519"><small>Ed25519, RSA, or ECDSA private key in OpenSSH, PEM, or PKCS#8/DER format. Select the private key, not its .pub file.</small></label>
   <label><span id="secret-label">Password</span><input name="secret" type="password" autocomplete="new-password" placeholder="Leave blank to keep the saved secret"></label>
   <label class="check"><input name="clearSecret" type="checkbox"> Remove saved password / key passphrase (use an unencrypted key without a passphrase)</label>
   <label class="check"><input name="sudoAutofill" type="checkbox"> Autofill sudo with the SSH password</label><p class="hint">Trusted hosts only. Any remote program can imitate a sudo prompt. Sends once per command for the standard English prompt; key passphrases are never used.</p>

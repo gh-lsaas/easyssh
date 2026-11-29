@@ -1,4 +1,5 @@
 mod files;
+mod keys;
 mod bridge;
 mod local;
 mod sudo_prompt;
@@ -351,18 +352,7 @@ fn run_session(
     None => stored_secret(&p.id, &p.auth)?,
   };
   if p.auth == "key" {
-    session
-      .userauth_pubkey_file(
-        &p.username,
-        None,
-        Path::new(&p.key_path),
-        if secret.is_empty() {
-          None
-        } else {
-          Some(&secret)
-        },
-      )
-      .map_err(err)?;
+    keys::authenticate(&session, &p.username, Path::new(&p.key_path), &secret)?;
   } else {
     session
       .userauth_password(&p.username, &secret)
