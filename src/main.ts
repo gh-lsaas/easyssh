@@ -60,7 +60,7 @@ $('#app').innerHTML = `
   <label id="key-field" hidden>Private key path<input name="keyPath" placeholder="C:\\Users\\you\\.ssh\\id_ed25519"><small>Ed25519, RSA, or ECDSA private key in OpenSSH, PEM, or PKCS#8/DER format. Select the private key, not its .pub file.</small></label>
   <label><span id="secret-label">Password</span><input name="secret" type="password" autocomplete="new-password" placeholder="Leave blank to keep the saved secret"></label>
   <label class="check"><input name="clearSecret" type="checkbox"> Remove saved password / key passphrase (use an unencrypted key without a passphrase)</label>
-  <label class="check"><input name="sudoAutofill" type="checkbox"> Autofill sudo with the SSH password</label><p class="hint">Trusted hosts only. Any remote program can imitate a sudo prompt. Sends once per command for the standard English prompt; key passphrases are never used.</p>
+  <label>Sudo password (optional)<input name="sudoPassword" type="password" autocomplete="new-password" placeholder="Blank keeps saved sudo password"></label><label class="check"><input name="clearSudoPassword" type="checkbox"> Remove saved sudo password</label><label class="check"><input name="sudoAutofill" type="checkbox"> Autofill sudo password</label><p class="hint">Trusted hosts only. Any remote program can imitate a sudo prompt. Sends once per command for the standard English prompt; uses the saved sudo password, or the SSH login password when available. Key passphrases are never used.</p>
   <label class="check"><input name="remember" type="checkbox" checked> Save secret in the operating system credential store</label><p class="hint">Unsaved secrets are requested when you connect. Blank fields preserve an existing saved secret.</p>
   <p class="form-error" id="form-error" role="alert"></p><div class="dialog-actions"><button type="button" id="delete-connection" class="danger" hidden>Delete connection</button><button type="button" class="close-dialog">Cancel</button><button class="primary" type="submit">Save</button></div></form></dialog>
   <dialog id="confirm"><div class="dialog-heading"><h2 id="confirm-title"></h2></div><p id="confirm-message"></p><code id="fingerprint"></code><div class="dialog-actions"><button id="confirm-no">Cancel</button><button class="primary" id="confirm-yes">Continue</button></div></dialog>
@@ -71,10 +71,15 @@ const settingsButton=document.createElement('button');
 settingsButton.id='settings-button';settingsButton.textContent='Settings';
 $('#connections-panel').append(settingsButton);
 const settings=document.createElement('dialog');settings.id='settings';
-settings.innerHTML=`<h2>Settings</h2><section id="update-settings"><h3>Updates</h3></section><h3>Agent access (MCP)</h3><label class="check"><input id="bridge-enabled" type="checkbox"> Enable local agent bridge</label><label class="check"><input id="bridge-unattended" type="checkbox"> Allow agent actions without approval until disabled</label><p class="hint">Agents can read visible terminal output and control your SSH sessions. Approval mode asks before every input and new connection. Keep the connection token private.</p><textarea id="bridge-config" readonly aria-label="Agent connection configuration" hidden></textarea><p id="bridge-status" role="status">Agent access disabled</p><button id="settings-close">Close</button>`;
+settings.innerHTML=`<h2>Settings</h2><section id="update-settings"><h3>Updates</h3></section><h3>Agent access (MCP)</h3><label class="check"><input id="bridge-enabled" type="checkbox"> Enable local agent bridge</label><label class="check"><input id="bridge-unattended" type="checkbox"> Allow agent actions without approval until disabled</label><p class="hint">Agents can read visible terminal output and control your SSH sessions. Approval mode asks before every input and new connection. Keep the connection token private.</p><textarea id="bridge-config" readonly aria-label="Agent connection configuration" hidden></textarea><button id="bridge-add-codex" hidden disabled>Add to Codex</button><p id="bridge-status" role="status">Agent access disabled</p><button id="settings-close">Close</button>`;
 document.body.append(settings);
 settingsButton.onclick=()=>settings.showModal();
 $('#settings-close').onclick=()=>settings.close();
+void invoke<boolean>('codex_available').then(available=>{$('#bridge-add-codex').hidden=!available;}).catch(()=>{});
+$('#bridge-add-codex').onclick=async()=>{
+ const button=$<HTMLButtonElement>('#bridge-add-codex');button.disabled=true;
+ try{$('#bridge-status').textContent=await invoke<string>('bridge_add_codex');}catch(e){$('#bridge-status').textContent=String(e);}finally{button.disabled=!bridgeEnabled;}
+};
 let bridgeEnabled=false, unattended=false, bridgeBusy=false;
 $('#bridge-unattended').onchange=async()=>{
  const checkbox=$<HTMLInputElement>('#bridge-unattended');
@@ -86,6 +91,7 @@ $('#bridge-enabled').onchange=async()=>{
  try {
   const config=await invoke<string|null>('bridge_enable',{enabled:checkbox.checked});
   bridgeEnabled=checkbox.checked;
+  $<HTMLButtonElement>('#bridge-add-codex').disabled=!bridgeEnabled;
   const area=$<HTMLTextAreaElement>('#bridge-config');area.value=config??'';area.hidden=!config;
   $('#bridge-status').textContent=bridgeEnabled?'Agent bridge enabled. Copy the configuration to the MCP launcher.':'Agent access disabled';
   settingsButton.textContent=bridgeEnabled?'Settings - Agent access on':'Settings';
@@ -184,6 +190,8 @@ function confirmAction(title: string, message: string, fingerprint = ''): Promis
 function edit(p?: Profile) {
   const form = $<HTMLFormElement>('#connection-form'); form.reset(); $('#form-error').textContent = '';
   for (const key of ['id','name','host','port','username','group','auth','keyPath'] as const) (form.elements.namedItem(key) as HTMLInputElement).value = String(p?.[key] ?? (key === 'port' ? 22 : key === 'auth' ? 'password' : ''));
+  $<HTMLInputElement>('[name="sudoPassword"]').value='';
+  $<HTMLInputElement>('[name="clearSudoPassword"]').checked=false;
   $<HTMLInputElement>('[name="clearSecret"]').checked = false;
   $<HTMLInputElement>('[name="sudoAutofill"]').checked = p?.sudoAutofill ?? false;
   if (platformInfo.mobile) $<HTMLInputElement>('[name="remember"]').checked = platformInfo.os === 'android';
@@ -210,7 +218,7 @@ $('#connection-form').onsubmit = async e => {
   e.preventDefault(); const form = e.currentTarget as HTMLFormElement; const data = new FormData(form); const get = (k:string) => String(data.get(k) ?? '');
   const connection: Profile = {id:get('id'),name:get('name').trim(),host:get('host').trim(),port:Number(get('port')),username:get('username').trim(),auth:get('auth'),keyPath:get('keyPath').trim(),group:get('group').trim(),sudoAutofill:data.has('sudoAutofill')};
   const submit = form.querySelector<HTMLButtonElement>('[type="submit"]')!; submit.disabled = true;
-  try { const p = await invoke<Profile>('save_profile',{connection,secret:data.has('clearSecret') ? null : data.has('remember') ? get('secret') : null,clearSecret:data.has('clearSecret')}); ephemeral.delete(p.id); if (!data.has('clearSecret') && !data.has('remember') && get('secret')) ephemeral.set(p.id,get('secret')); selected = p.id; form.reset(); $<HTMLDialogElement>('#editor').close(); await reload(); } catch(e) { $('#form-error').textContent = String(e); } finally { submit.disabled = false; }
+  try { const p = await invoke<Profile>('save_profile',{connection,secret:data.has('clearSecret') ? null : data.has('remember') ? get('secret') : null,clearSecret:data.has('clearSecret'),sudoPassword:get('sudoPassword')||null,clearSudoPassword:data.has('clearSudoPassword')}); ephemeral.delete(p.id); if (!data.has('clearSecret') && !data.has('remember') && get('secret')) ephemeral.set(p.id,get('secret')); selected = p.id; form.reset(); $<HTMLDialogElement>('#editor').close(); await reload(); } catch(e) { $('#form-error').textContent = String(e); } finally { submit.disabled = false; }
 };
 let hostPress: ReturnType<typeof setTimeout> | undefined;
 $('#host-list').addEventListener('pointerdown', e => {

@@ -182,6 +182,8 @@ fn save_profile(
   mut connection: Profile,
   secret: Option<String>,
   clear_secret: Option<bool>,
+  sudo_password: Option<String>,
+  clear_sudo_password: Option<bool>,
 ) -> Result<Profile, String> {
   if connection.name.trim().is_empty()
     || connection.host.trim().is_empty()
@@ -217,6 +219,13 @@ fn save_profile(
       .set_password(&secret)
       .map_err(|e| format!("OS credential store: {e}"))?;
   }
+  if clear_sudo_password.unwrap_or(false) {
+    #[cfg(any(not(mobile), target_os="android"))]
+    match entry(&connection.id,"sudo")?.delete_credential(){Ok(())|Err(keyring::Error::NoEntry)=>(),Err(e)=>return Err(err(e))}
+  } else if let Some(password)=sudo_password.filter(|s|!s.is_empty()) {
+    if password.len()>2400 || password.contains(['\r','\n']) {return Err("Invalid sudo password.".into());}
+    entry(&connection.id,"sudo")?.set_password(&password).map_err(err)?;
+  }
   let old = store.profiles.clone();
   store.profiles.retain(|p| p.id != connection.id);
   store.profiles.push(connection.clone());
@@ -230,7 +239,7 @@ fn save_profile(
 fn delete_profile(app: tauri::AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
   let mut store = state.store.lock().map_err(err)?;
   #[cfg(any(not(mobile), target_os = "android"))]
-  for kind in ["password", "key"] {
+  for kind in ["password", "key", "sudo"] {
     match entry(&id, kind)?.delete_credential() {
       Ok(()) | Err(keyring::Error::NoEntry) => (),
       Err(e) => return Err(err(e)),
@@ -361,6 +370,8 @@ fn run_session(
   if !session.authenticated() {
     return Err("Authentication failed.".into());
   }
+  let saved_sudo=stored_secret(&p.id,"sudo")?;
+  let sudo_password=if !saved_sudo.is_empty(){saved_sudo.as_str()}else if p.auth=="password"{secret.as_str()}else{""};
   let mut channel = session.channel_session().map_err(err)?;
   channel
     .handle_extended_data(ExtendedData::Merge)
@@ -400,7 +411,7 @@ fn run_session(
         Ok(Action::Resize(c, r)) => size = Some((c, r)),
         Ok(Action::Files(request, reply)) => {
           session.set_blocking(true);
-          let result = files::remote_operation(&session, request, if p.auth == "password" { Some(&secret) } else { None });
+          let result = files::remote_operation(&session, request, Some(sudo_password));
           session.set_blocking(false);
           let _ = reply.send(result);
         }
@@ -429,10 +440,10 @@ fn run_session(
       match channel.read(&mut buf) {
         Ok(0) => break,
         Ok(n) => {
-          if p.sudo_autofill && p.auth == "password" && !secret.is_empty()
-            && !secret.contains(['\r', '\n']) && pending.is_empty()
+          if p.sudo_autofill && !sudo_password.is_empty()
+            && !sudo_password.contains(['\r', '\n']) && pending.is_empty()
             && sudo_prompt.feed(&buf[..n], &p.username) {
-            pending.extend_from_slice(secret.as_bytes());
+            pending.extend_from_slice(sudo_password.as_bytes());
             pending.push(b'\n');
           }
           app
@@ -530,6 +541,8 @@ pub fn run() {
       Ok(())
     })
     .invoke_handler(tauri::generate_handler![
+      bridge::codex_available,
+      bridge::bridge_add_codex,
       bridge::bridge_enable,
       bridge::bridge_poll,
       bridge::bridge_reply,
