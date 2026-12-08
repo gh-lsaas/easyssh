@@ -14,11 +14,23 @@ pub fn bridge_enable(state: State<Bridge>, enabled: bool) -> Result<Option<Strin
   *state.config.lock().map_err(err)?=None;
   let generation=state.enabled.fetch_add(1,Ordering::SeqCst)+1;
   { let mut inner=state.inner.lock().map_err(err)?; inner.pending.clear(); inner.replies.clear(); }
-  if !enabled { return Ok(None); }
-  let server=tiny_http::Server::http("127.0.0.1:0").map_err(err)?;
+  if !enabled {
+    #[cfg(any(not(mobile),target_os="android"))]
+    match entry("mcp-bridge","config")?.delete_credential(){Ok(())|Err(keyring::Error::NoEntry)=>(),Err(e)=>return Err(err(e))}
+    return Ok(None);
+  }
+  let saved=stored_secret("mcp-bridge","config")?;
+  let saved:Option<Value>=if saved.is_empty(){None}else{Some(serde_json::from_str(&saved).map_err(err)?)};
+  let bind=if let Some(value)=&saved {
+    let url=value["url"].as_str().ok_or("Invalid saved MCP address")?;
+    if !url.starts_with("http://127.0.0.1:"){return Err("Invalid saved MCP address".into());}
+    url.trim_start_matches("http://").to_string()
+  }else{"127.0.0.1:0".into()};
+  let server=tiny_http::Server::http(&bind).map_err(|e|format!("Could not restore MCP port: {e}. Close another running easyssh instance or disable the bridge to reset it."))?;
   let address=server.server_addr().to_ip().ok_or("No local address")?;
-  let token=uuid::Uuid::new_v4().to_string();
+  let token=saved.as_ref().and_then(|v|v["token"].as_str()).map(str::to_owned).unwrap_or_else(||uuid::Uuid::new_v4().to_string());
   let config=json!({"url":format!("http://{address}"),"token":token});
+  entry("mcp-bridge","config")?.set_password(&config.to_string()).map_err(err)?;
   let inner=state.inner.clone();
   let active=state.enabled.clone();
 
@@ -83,3 +95,6 @@ pub fn bridge_add_codex(app:tauri::AppHandle,state:State<Bridge>) -> Result<Stri
   temp.persist(&path).map_err(err)?;
   Ok("Added to Codex. Restart Codex to load the tools. Re-add after enabling a new bridge session.".into())
 }
+
+#[tauri::command]
+pub fn bridge_saved() -> Result<bool,String>{Ok(!stored_secret("mcp-bridge","config")?.is_empty())}

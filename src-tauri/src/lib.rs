@@ -1,4 +1,5 @@
 mod files;
+mod sync;
 mod keys;
 mod bridge;
 mod local;
@@ -164,6 +165,8 @@ async fn has_saved_secret(state: State<'_, AppState>, id: String) -> Result<bool
     .map_err(err)?
 }
 
+#[tauri::command]
+fn has_sudo_secret(state:State<AppState>,id:String)->Result<bool,String>{let p=profile(&state,&id)?;Ok(!stored_secret(&p.id,"sudo")?.is_empty())}
 #[tauri::command]
 fn save_secret(state: State<AppState>, id: String, secret: String) -> Result<(), String> {
   let p = profile(&state, &id)?;
@@ -543,6 +546,9 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
       bridge::codex_available,
       bridge::bridge_add_codex,
+      sync::sync_export,
+      sync::sync_import,
+      bridge::bridge_saved,
       bridge::bridge_enable,
       bridge::bridge_poll,
       bridge::bridge_reply,
@@ -550,6 +556,7 @@ pub fn run() {
       local::connect_local,
       files::file_request,
       list_profiles,
+      has_sudo_secret,
       has_saved_secret,
       save_secret,
       save_profile,

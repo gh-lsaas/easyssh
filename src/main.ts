@@ -1,3 +1,5 @@
+import { open, save } from '@tauri-apps/plugin-dialog';
+import { readFile, writeFile } from '@tauri-apps/plugin-fs';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { Menu, MenuItem } from '@tauri-apps/api/menu';
@@ -55,24 +57,44 @@ $('#app').innerHTML = `
   <dialog id="editor"><form id="connection-form" autocomplete="off"><div class="dialog-heading"><h2 id="editor-title">New connection</h2><button type="button" class="icon close-dialog" aria-label="Close">Ã—</button></div>
   <input type="hidden" name="id"><label>Connection name<input name="name" required placeholder="Production server" maxlength="100"></label>
   <div class="form-row"><label>Hostname / IP<input name="host" required placeholder="192.168.1.10" maxlength="253"></label><label class="port">Port<input name="port" type="number" min="1" max="65535" value="22" required></label></div>
-  <div class="form-row"><label>Username<input name="username" required placeholder="root"></label><label>Group<input name="group" placeholder="Personal"></label></div>
+  <div class="form-row"><label>Username<input name="username" required placeholder="root"></label><label>Group<select name="group"><option value="">Ungrouped</option></select></label></div><label id="new-group-field" hidden>New group<input name="newGroup" maxlength="100"></label><div hidden></div>
   <label>Authentication<select name="auth"><option value="password">Password</option><option value="key">Private key</option></select></label>
   <label id="key-field" hidden>Private key path<input name="keyPath" placeholder="C:\\Users\\you\\.ssh\\id_ed25519"><small>Ed25519, RSA, or ECDSA private key in OpenSSH, PEM, or PKCS#8/DER format. Select the private key, not its .pub file.</small></label>
-  <label><span id="secret-label">Password</span><input name="secret" type="password" autocomplete="new-password" placeholder="Leave blank to keep the saved secret"></label>
-  <label class="check"><input name="clearSecret" type="checkbox"> Remove saved password / key passphrase (use an unencrypted key without a passphrase)</label>
-  <label>Sudo password (optional)<input name="sudoPassword" type="password" autocomplete="new-password" placeholder="Blank keeps saved sudo password"></label><label class="check"><input name="clearSudoPassword" type="checkbox"> Remove saved sudo password</label><label class="check"><input name="sudoAutofill" type="checkbox"> Autofill sudo password</label><p class="hint">Trusted hosts only. Any remote program can imitate a sudo prompt. Sends once per command for the standard English prompt; uses the saved sudo password, or the SSH login password when available. Key passphrases are never used.</p>
-  <label class="check"><input name="remember" type="checkbox" checked> Save secret in the operating system credential store</label><p class="hint">Unsaved secrets are requested when you connect. Blank fields preserve an existing saved secret.</p>
+  <label><span id="secret-label">Password</span><span class="secret-input"><input name="secret" type="password" autocomplete="new-password"><button type="button" class="erase-secret" data-clear="secret" aria-label="Clear saved password" title="Clear saved password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m4 14 9-10 7 6-9 10H8l-4-4Z M9 9l7 6M11 20h10"/></svg></button></span></label>
+  <input name="clearSecret" type="checkbox" hidden>
+  <label id="separate-sudo-option" class="check"><input name="separateSudo" type="checkbox"> Use a separate sudo password</label><label id="sudo-password-field">Sudo password<span class="secret-input"><input name="sudoPassword" type="password" autocomplete="new-password"><button type="button" class="erase-secret" data-clear="sudoPassword" aria-label="Clear saved sudo password" title="Clear saved sudo password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m4 14 9-10 7 6-9 10H8l-4-4Z M9 9l7 6M11 20h10"/></svg></button></span></label><input name="clearSudoPassword" type="checkbox" hidden><label class="check"><input name="sudoAutofill" type="checkbox"> Autofill sudo password</label><p class="hint">Trusted hosts only. Any remote program can imitate a sudo prompt. Sends once per command for the standard English prompt; uses the saved sudo password, or the SSH login password when available. Key passphrases are never used.</p>
+  <label class="check"><input name="remember" type="checkbox" checked> <span id="remember-label">Save password in the operating system credential store</span></label><p class="hint">Unsaved secrets are requested when you connect. <span id="secret-hint"></span></p>
   <p class="form-error" id="form-error" role="alert"></p><div class="dialog-actions"><button type="button" id="delete-connection" class="danger" hidden>Delete connection</button><button type="button" class="close-dialog">Cancel</button><button class="primary" type="submit">Save</button></div></form></dialog>
   <dialog id="confirm"><div class="dialog-heading"><h2 id="confirm-title"></h2></div><p id="confirm-message"></p><code id="fingerprint"></code><div class="dialog-actions"><button id="confirm-no">Cancel</button><button class="primary" id="confirm-yes">Continue</button></div></dialog>
   <dialog id="secret-dialog"><form id="secret-form" autocomplete="off"><h2>Session credentials</h2><label id="session-secret-label" for="session-secret">Password</label><input id="session-secret" type="password" autocomplete="new-password"><label class="check"><input id="session-remember" type="checkbox" checked> Save for future connections</label><p id="session-secret-error" class="form-error" role="alert"></p><p class="hint">Saved credentials are used automatically. Enter a replacement only when needed.</p><div class="dialog-actions"><button type="button" id="secret-cancel">Cancel</button><button type="submit" class="primary">Connect</button></div></form></dialog>
   <dialog id="paste-dialog"><h2>Paste multiple lines?</h2><p>This text contains line breaks and may run commands on the server. Approval will be remembered for this session.</p><label class="check"><input type="checkbox" id="paste-always"> Always allow multiline pastes in all sessions</label><div class="dialog-actions"><button id="paste-cancel">Cancel</button><button id="paste-approve" class="primary">Paste</button></div></dialog>
   <div id="toast" role="status" hidden></div>`;
 const settingsButton=document.createElement('button');
-settingsButton.id='settings-button';settingsButton.textContent='Settings';
-$('#connections-panel').append(settingsButton);
+settingsButton.id='settings-button';settingsButton.title='Settings';settingsButton.setAttribute('aria-label','Settings');
+settingsButton.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m9 3-1 3-3 1-2 3 2 2-1 3 3 2 3-1 2 2 3-1 1-3 3-1 1-3-2-2 1-3-3-2-3 1-2-2Z"/><circle cx="12" cy="12" r="3"/></svg>';
+document.querySelector('.terminal-bar')!.append(settingsButton);
 const settings=document.createElement('dialog');settings.id='settings';
-settings.innerHTML=`<h2>Settings</h2><section id="update-settings"><h3>Updates</h3></section><h3>Agent access (MCP)</h3><label class="check"><input id="bridge-enabled" type="checkbox"> Enable local agent bridge</label><label class="check"><input id="bridge-unattended" type="checkbox"> Allow agent actions without approval until disabled</label><p class="hint">Agents can read visible terminal output and control your SSH sessions. Approval mode asks before every input and new connection. Keep the connection token private.</p><textarea id="bridge-config" readonly aria-label="Agent connection configuration" hidden></textarea><button id="bridge-add-codex" hidden disabled>Add to Codex</button><p id="bridge-status" role="status">Agent access disabled</p><button id="settings-close">Close</button>`;
+settings.innerHTML=`<h2>Settings</h2><section id="update-settings"><h3>Updates</h3></section><h3>Device transfer</h3><p class="hint">Export connections and saved passwords in a passphrase-encrypted file. Private-key files are separate. Import adds connections and asks you to verify server fingerprints again.</p><label>Transfer passphrase<input id="sync-passphrase" type="password" autocomplete="new-password" minlength="12"></label><button id="sync-export">Export encrypted file</button><button id="sync-import">Import encrypted file</button><p id="sync-status" role="status"></p><h3>Agent access (MCP)</h3><label class="check"><input id="bridge-enabled" type="checkbox"> Enable local agent bridge</label><label class="check"><input id="bridge-unattended" type="checkbox"> Allow agent actions without approval until disabled</label><p class="hint">Agents can read visible terminal output and control your SSH sessions. Approval mode asks before every input and new connection. Keep the connection token private.</p><textarea id="bridge-config" readonly aria-label="Agent connection configuration" hidden></textarea><button id="bridge-add-codex" hidden disabled>Add to Codex</button><p id="bridge-status" role="status">Agent access disabled</p><button id="settings-close">Close</button>`;
 document.body.append(settings);
+for(const operation of ['export','import'] as const){
+ $(`#sync-${operation}`).onclick=async()=>{
+  const pass=$<HTMLInputElement>('#sync-passphrase');const status=$('#sync-status');
+  $<HTMLButtonElement>('#sync-export').disabled=$<HTMLButtonElement>('#sync-import').disabled=true;
+  try{
+   if(pass.value.length<12)throw new Error('Use a passphrase of at least 12 characters.');
+   if(operation==='export'){
+    const path=await save({defaultPath:'easyssh-transfer.json'});if(!path)return;
+    status.textContent='Encrypting…';const encrypted=await invoke<string>('sync_export',{passphrase:pass.value});
+    await writeFile(path,new TextEncoder().encode(encrypted));status.textContent='Encrypted transfer saved. Keep its passphrase separately.';
+   }else{
+    const path=await open({multiple:false,directory:false});if(!path||typeof path!=='string')return;
+    const bytes=await readFile(path);if(bytes.length>16*1024*1024)throw new Error('Transfer file too large');
+    status.textContent='Decrypting…';const count=await invoke<number>('sync_import',{passphrase:pass.value,encrypted:new TextDecoder().decode(bytes)});
+    await reload();status.textContent=`Imported ${count} connections. Update private-key paths for this device.`;
+   }
+  }catch(e){status.textContent=String(e);}finally{pass.value='';$<HTMLButtonElement>('#sync-export').disabled=$<HTMLButtonElement>('#sync-import').disabled=false;}
+ };
+}
 settingsButton.onclick=()=>settings.showModal();
 $('#settings-close').onclick=()=>settings.close();
 void invoke<boolean>('codex_available').then(available=>{$('#bridge-add-codex').hidden=!available;}).catch(()=>{});
@@ -94,9 +116,10 @@ $('#bridge-enabled').onchange=async()=>{
   $<HTMLButtonElement>('#bridge-add-codex').disabled=!bridgeEnabled;
   const area=$<HTMLTextAreaElement>('#bridge-config');area.value=config??'';area.hidden=!config;
   $('#bridge-status').textContent=bridgeEnabled?'Agent bridge enabled. Copy the configuration to the MCP launcher.':'Agent access disabled';
-  settingsButton.textContent=bridgeEnabled?'Settings - Agent access on':'Settings';
+  settingsButton.classList.toggle('agent-enabled',bridgeEnabled);
  }catch(e){checkbox.checked=false;bridgeEnabled=false;notify(e);}
 };
+void invoke<boolean>('bridge_saved').then(saved=>{if(saved){const checkbox=$<HTMLInputElement>('#bridge-enabled');checkbox.checked=true;checkbox.dispatchEvent(new Event('change'));}}).catch(notify);
 setInterval(async()=>{
  if(!bridgeEnabled||bridgeBusy)return;bridgeBusy=true;
  try {
@@ -189,15 +212,23 @@ function confirmAction(title: string, message: string, fingerprint = ''): Promis
 }
 function edit(p?: Profile) {
   const form = $<HTMLFormElement>('#connection-form'); form.reset(); $('#form-error').textContent = '';
+  const groupSelect=$<HTMLSelectElement>('[name="group"]');groupSelect.replaceChildren();
+  for(const group of ['',...new Set(profiles.map(profile=>profile.group).filter(Boolean))]){const option=new Option(group||'Ungrouped',group);groupSelect.add(option);}
+  groupSelect.add(new Option('New group…','__new_group__'));
+  $('#new-group-field').hidden=true;$<HTMLInputElement>('[name="newGroup"]').required=false;
   for (const key of ['id','name','host','port','username','group','auth','keyPath'] as const) (form.elements.namedItem(key) as HTMLInputElement).value = String(p?.[key] ?? (key === 'port' ? 22 : key === 'auth' ? 'password' : ''));
   $<HTMLInputElement>('[name="sudoPassword"]').value='';
   $<HTMLInputElement>('[name="clearSudoPassword"]').checked=false;
   $<HTMLInputElement>('[name="clearSecret"]').checked = false;
   $<HTMLInputElement>('[name="sudoAutofill"]').checked = p?.sudoAutofill ?? false;
   if (platformInfo.mobile) $<HTMLInputElement>('[name="remember"]').checked = platformInfo.os === 'android';
+  $<HTMLInputElement>('[name="separateSudo"]').checked=false;
+  document.querySelectorAll<HTMLElement>('.erase-secret').forEach(button=>{button.hidden=!p;(button as HTMLButtonElement).disabled=false;});
+  $('#secret-hint').textContent=p?'Blank keeps the saved credential. Use the clear button to remove it.':'';
+  if(p)void invoke<boolean>('has_sudo_secret',{id:p.id}).then(saved=>{if($<HTMLInputElement>('[name="id"]').value===p.id){$<HTMLInputElement>('[name="separateSudo"]').checked=saved;authChange();}}).catch(notify);
   $('#editor-title').textContent = p ? 'Edit connection' : 'New connection'; $('#delete-connection').hidden = !p; authChange(); $<HTMLDialogElement>('#editor').showModal();
 }
-function authChange() { const isKey = ($('[name="auth"]') as HTMLSelectElement).value === 'key'; $('#key-field').hidden = !isKey; $('#secret-label').textContent = isKey ? 'Key passphrase (optional)' : 'Password'; ($('[name="keyPath"]') as HTMLInputElement).required = isKey; }
+function authChange() { const editing=!!$<HTMLInputElement>('[name="id"]').value; const isKey = ($('[name="auth"]') as HTMLSelectElement).value === 'key'; $('#key-field').hidden = !isKey; $('#separate-sudo-option').hidden=isKey; $('#sudo-password-field').hidden=!isKey&&!$<HTMLInputElement>('[name="separateSudo"]').checked; $<HTMLInputElement>('[name="secret"]').placeholder=editing?(isKey?'Keep saved passphrase':'Keep saved password'):(isKey?'No passphrase':'Password'); $<HTMLInputElement>('[name="sudoPassword"]').placeholder=editing?'Keep saved sudo password':'Sudo password'; const clear=document.querySelector<HTMLElement>('[data-clear="secret"]')!;clear.title=clear.ariaLabel=isKey?'Clear saved key passphrase':'Clear saved password'; $('#secret-label').textContent = isKey ? 'Key passphrase (optional)' : 'Password'; $('#remember-label').textContent=isKey?'Save key passphrase in the operating system credential store':'Save password in the operating system credential store'; ($('[name="keyPath"]') as HTMLInputElement).required = isKey; }
 async function deleteConnection(id: string) {
   const p = profiles.find(p => p.id === id);
   if (!p) return;
@@ -211,12 +242,16 @@ async function deleteConnection(id: string) {
 }
 $('#delete-connection').onclick = () => deleteConnection(($('[name="id"]') as HTMLInputElement).value);
 $('[name="auth"]').onchange = authChange;
+$('[name="separateSudo"]').onchange=()=>{$<HTMLInputElement>('[name="clearSudoPassword"]').checked=!$<HTMLInputElement>('[name="separateSudo"]').checked;authChange();};
+$('[name="group"]').onchange=()=>{$('#new-group-field').hidden=$<HTMLSelectElement>('[name="group"]').value!=='__new_group__';$<HTMLInputElement>('[name="newGroup"]').required=!$('#new-group-field').hidden;};
+document.querySelectorAll<HTMLButtonElement>('[data-clear]').forEach(button=>button.onclick=()=>{const name=button.dataset.clear!;$<HTMLInputElement>(`[name="${name}"]`).value='';$<HTMLInputElement>(`[name="${name==='secret'?'clearSecret':'clearSudoPassword'}"]`).checked=true;button.disabled=true;});
+document.querySelectorAll<HTMLInputElement>('[name="secret"],[name="sudoPassword"]').forEach(input=>input.oninput=()=>{$<HTMLInputElement>(`[name="${input.name==='secret'?'clearSecret':'clearSudoPassword'}"]`).checked=false;document.querySelector<HTMLButtonElement>(`[data-clear="${input.name}"]`)!.disabled=false;});
 $('#new').onclick = () => edit();
 document.querySelectorAll<HTMLButtonElement>('.close-dialog').forEach(b => b.onclick = () => $<HTMLDialogElement>('#editor').close());
 const ephemeral = new Map<string,string>();
 $('#connection-form').onsubmit = async e => {
   e.preventDefault(); const form = e.currentTarget as HTMLFormElement; const data = new FormData(form); const get = (k:string) => String(data.get(k) ?? '');
-  const connection: Profile = {id:get('id'),name:get('name').trim(),host:get('host').trim(),port:Number(get('port')),username:get('username').trim(),auth:get('auth'),keyPath:get('keyPath').trim(),group:get('group').trim(),sudoAutofill:data.has('sudoAutofill')};
+  const connection: Profile = {id:get('id'),name:get('name').trim(),host:get('host').trim(),port:Number(get('port')),username:get('username').trim(),auth:get('auth'),keyPath:get('keyPath').trim(),group:(get('group')==='__new_group__'?get('newGroup'):get('group')).trim(),sudoAutofill:data.has('sudoAutofill')};
   const submit = form.querySelector<HTMLButtonElement>('[type="submit"]')!; submit.disabled = true;
   try { const p = await invoke<Profile>('save_profile',{connection,secret:data.has('clearSecret') ? null : data.has('remember') ? get('secret') : null,clearSecret:data.has('clearSecret'),sudoPassword:get('sudoPassword')||null,clearSudoPassword:data.has('clearSudoPassword')}); ephemeral.delete(p.id); if (!data.has('clearSecret') && !data.has('remember') && get('secret')) ephemeral.set(p.id,get('secret')); selected = p.id; form.reset(); $<HTMLDialogElement>('#editor').close(); await reload(); } catch(e) { $('#form-error').textContent = String(e); } finally { submit.disabled = false; }
 };
@@ -277,6 +312,8 @@ function createTerminal(p: Profile, kind: 'ssh' | 'local'): Session {
     const id = crypto.randomUUID(), element = document.createElement('div'); element.className = 'terminal-view'; element.dataset.session = id; element.id = `terminal-${id}`; element.setAttribute('role', 'tabpanel'); element.setAttribute('aria-label', `${p.name} terminal`); $('#terminals').append(element);
     const terminal = new Terminal({cursorBlink:true,fontSize:13,fontFamily:'"Cascadia Code", "SFMono-Regular", Consolas, monospace',scrollback:10000,theme:{background:'#101010',foreground:'#d4d4d4',cursor:'#d4d4d4',selectionBackground:'#3a3a3a',black:'#141a22',red:'#ef8282',green:'#91d7ad',yellow:'#e7c78c',blue:'#8bb9ee',magenta:'#bf9be9',cyan:'#88d5db',white:'#dae2ec'}});
     const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(element);
+    const keyboard=terminal.textarea;
+    if(keyboard){keyboard.setAttribute('autocorrect','off');keyboard.setAttribute('autocapitalize','off');keyboard.setAttribute('autocomplete','off');keyboard.spellcheck=false;keyboard.setAttribute('inputmode','text');}
     const session:Session = {kind,id,profile:p,terminal,fit,element,status:'Connectingâ€¦'}; sessions.push(session); activate(id);
     terminal.onData(data => { if(session.status !== 'Connected') return; inputQueues.set(id,(inputQueues.get(id) ?? Promise.resolve()).then(() => invoke('input',{id,data})).catch(notify)); });
     terminal.onResize(({cols,rows}) => { renderStatus(); if(session.status === 'Connected') invoke('resize',{id,cols,rows}).catch(notify); });

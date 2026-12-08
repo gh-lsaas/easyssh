@@ -210,3 +210,13 @@ body.dragging-tab { cursor: grabbing; user-select: none; }
 #file-context-menu button { display: block; width: 100%; min-height: 44px; border: 0; background: transparent; text-align: left; }
 #file-context-menu button:hover { background: #384654; }
 #files-panel.upload-hover { box-shadow: inset 0 0 0 3px #80e2bd; }
+
+#settings-button { margin: 4px 8px; width: 36px; height: 36px; min-height: 36px; padding: 7px; border-radius: 8px; flex-shrink: 0; }
+#settings-button svg { width: 20px; height: 20px; }
+#settings-button.agent-enabled { border-color: #80e2bd; }
+#local-shell, #toggle-files { height: 32px; align-self: center; margin: 0 4px; padding: 0 10px; border: 1px solid #495763; border-radius: 6px; background: #25313d; }
+#local-shell:hover, #toggle-files:hover { background: #354757; }
+.secret-input { position: relative; display: flex; }
+.secret-input input { width: 100%; padding-right: 40px; }
+.erase-secret { position: absolute; right: 3px; top: 3px; bottom: 3px; width: 32px; padding: 6px; border: 0; background: transparent; }
+.erase-secret svg { width: 18px; height: 18px; }
