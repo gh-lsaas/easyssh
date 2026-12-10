@@ -162,3 +162,6 @@ Connections also have an optional **Sudo password** field, saved separately in t
 
 
 Device transfer is available in Settings. Export an encrypted JSON file, copy it to the other device, then import it with the same passphrase (at least 12 characters). The complete transfer payload, including saved login and sudo passwords, is encrypted with AES-256-GCM and PBKDF2-HMAC-SHA256 (600,000 iterations, random salt and nonce). Import adds profiles without replacing existing profiles, and fingerprints must be verified again. Private-key files are not included. Copy those separately and update their paths on the destination device. This is manual file transfer, and repeated imports add duplicate profiles.
+
+
+Drag files into the remote file manager to upload files up to 4 GiB each. Uploads stream from disk, with a 30-minute request timeout. Existing destination files are preserved. Source files must stay unchanged during transfer. Downloads retain their 32 MiB limit.

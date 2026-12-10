@@ -1,6 +1,6 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { readFile, writeFile } from '@tauri-apps/plugin-fs';
+import { writeFile } from '@tauri-apps/plugin-fs';
 import { invoke } from '@tauri-apps/api/core';
 type FileEntry = {name:string;path:string;directory:boolean;size:number|null};
 type Directory = {path:string;parent:string;entries:FileEntry[]};
@@ -69,10 +69,8 @@ export class FileEditor {
     this.busy=true;
     try{
       for(const path of paths){
-        const name=path.split(/[\\/]/).pop()!;this.status.textContent=`Uploading ${name}…`;
-        const bytes=await readFile(path);if(bytes.length>32*1024*1024)throw new Error('Uploads support files up to 32 MiB');
-        let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-        await this.request({operation:'upload',path:directory.path,name,data:btoa(binary).replace(/=+$/,'')});
+        const name=path.split(/[\\/]/).pop()!;this.status.textContent=`Uploading ${name}â€¦`;
+        await this.request({operation:'upload',path:directory.path,name,source:path});
       }
       this.status.textContent='Upload complete';
     }catch(e){this.hooks.notify(e);}finally{this.busy=false;await this.list(directory.path);}

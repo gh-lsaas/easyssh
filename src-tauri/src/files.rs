@@ -5,7 +5,7 @@ const MAX_FILE: usize = 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub(crate) enum FileRequest {
-  Upload { path: String, name: String, data: String },
+  Upload { path: String, name: String, source: String },
   Download { path: String, #[serde(default)] sudo: bool },
   ProtectedRead { path: String },
   List {
@@ -28,9 +28,9 @@ impl FileRequest {
     if path.is_empty() || path.len() > 4096 || path.contains('\0') {
       return Err("Invalid file path.".into());
     }
-    if let Self::Upload { name, data, .. } = self {
-      if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) || data.len()>45*1024*1024 {
-        return Err("Invalid upload name or file larger than 32 MiB.".into());
+    if let Self::Upload { name, source, .. } = self {
+      if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) || source.len()>4096 || source.contains('\0') {
+        return Err("Invalid upload name or source path.".into());
       }
     }
     if let Self::Write {
@@ -79,10 +79,11 @@ pub(crate) async fn file_request(
   request: FileRequest,
 ) -> Result<Value, String> {
   request.validate()?;
+  let timeout=if matches!(&request,FileRequest::Upload { .. }) {1800}else{35};
   let (tx, rx) = mpsc::channel();
   send(&state, &session_id, Action::Files(request, tx))?;
   tauri::async_runtime::spawn_blocking(move || {
-    rx.recv_timeout(Duration::from_secs(35))
+    rx.recv_timeout(Duration::from_secs(timeout))
       .map_err(|_| "File request timed out or the session closed.".to_string())?
   })
   .await
@@ -116,14 +117,18 @@ pub(crate) fn remote_operation(session: &Session, request: FileRequest, password
   let canonical = sftp.realpath(Path::new(path)).map_err(err)?;
   let display = canonical.to_str().ok_or("Path is not UTF-8.")?.to_string();
   match request {
-    FileRequest::Upload { name, data, .. } => {
-      let bytes=STANDARD_NO_PAD.decode(data).map_err(err)?;
-      if bytes.len()>32*1024*1024 {return Err("Uploads support files up to 32 MiB.".into());}
+    FileRequest::Upload { name, source, .. } => {
+      let mut source=fs::File::open(&source).map_err(err)?;
+      let metadata=source.metadata().map_err(err)?;
+      if !metadata.is_file(){return Err("Drop files rather than directories.".into());}
+      if metadata.len()>4*1024*1024*1024 {return Err("Uploads support files up to 4 GiB.".into());}
       let target=canonical.join(name);
       let temp=canonical.join(format!(".easyssh-upload-{}",uuid::Uuid::new_v4()));
       let result=(|| {
         let mut file=sftp.open_mode(&temp,ssh2::OpenFlags::WRITE|ssh2::OpenFlags::CREATE|ssh2::OpenFlags::EXCLUSIVE,0o600,ssh2::OpenType::File).map_err(err)?;
-        file.write_all(&bytes).map_err(err)?;file.close().map_err(err)?;
+        let copied=std::io::copy(&mut (&mut source).take(metadata.len()+1),&mut file).map_err(err)?;
+        if copied!=metadata.len() || source.metadata().map_err(err)?.modified().ok()!=metadata.modified().ok(){return Err("Source file changed during upload. Retry after it finishes saving.".into());}
+        file.close().map_err(err)?;
         // No overwrite flags: a concurrently created destination must remain intact.
         sftp.rename(&temp,&target,Some(ssh2::RenameFlags::empty())).map_err(|e|format!("Upload was not installed (destination may already exist): {e}"))?;
         Ok(json!({"path":target.to_string_lossy()}))
