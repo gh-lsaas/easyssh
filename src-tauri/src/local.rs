@@ -203,7 +203,7 @@ fn run(
         writer.flush().map_err(err)?;
       }
       Ok(Action::Resize(c, r)) => process.resize(c, r)?,
-      Ok(Action::Files(request, reply)) => {
+      Ok(Action::Files(request, reply, _)) => {
         let _ = reply.send(files::local_operation(&home, request));
       }
       Err(mpsc::RecvTimeoutError::Disconnected) => break,

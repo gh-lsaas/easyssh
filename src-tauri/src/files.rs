@@ -78,10 +78,37 @@ pub(crate) async fn file_request(
   session_id: String,
   request: FileRequest,
 ) -> Result<Value, String> {
+  queue_request(&state, &session_id, request, None).await
+}
+
+#[derive(Serialize)]
+pub(crate) struct UploadProgress {
+  sent: u64,
+  total: u64,
+}
+
+#[tauri::command]
+pub(crate) async fn upload_file(
+  state: State<'_, AppState>,
+  session_id: String,
+  path: String,
+  name: String,
+  source: String,
+  progress: tauri::ipc::Channel<UploadProgress>,
+) -> Result<Value, String> {
+  queue_request(&state, &session_id, FileRequest::Upload { path, name, source }, Some(progress)).await
+}
+
+async fn queue_request(
+  state: &AppState,
+  session_id: &str,
+  request: FileRequest,
+  progress: Option<tauri::ipc::Channel<UploadProgress>>,
+) -> Result<Value, String> {
   request.validate()?;
   let timeout=if matches!(&request,FileRequest::Upload { .. }) {1800}else{35};
   let (tx, rx) = mpsc::channel();
-  send(&state, &session_id, Action::Files(request, tx))?;
+  send(state, session_id, Action::Files(request, tx, progress))?;
   tauri::async_runtime::spawn_blocking(move || {
     rx.recv_timeout(Duration::from_secs(timeout))
       .map_err(|_| "File request timed out or the session closed.".to_string())?
@@ -89,7 +116,12 @@ pub(crate) async fn file_request(
   .await
   .map_err(err)?
 }
-pub(crate) fn remote_operation(session: &Session, request: FileRequest, password: Option<&str>) -> Result<Value, String> {
+pub(crate) fn remote_operation(
+  session: &Session,
+  request: FileRequest,
+  password: Option<&str>,
+  progress: Option<tauri::ipc::Channel<UploadProgress>>,
+) -> Result<Value, String> {
   request.validate()?;
   match &request {
     FileRequest::Download { path, sudo: true } | FileRequest::ProtectedRead { path } => {
@@ -126,7 +158,27 @@ pub(crate) fn remote_operation(session: &Session, request: FileRequest, password
       let temp=canonical.join(format!(".easyssh-upload-{}",uuid::Uuid::new_v4()));
       let result=(|| {
         let mut file=sftp.open_mode(&temp,ssh2::OpenFlags::WRITE|ssh2::OpenFlags::CREATE|ssh2::OpenFlags::EXCLUSIVE,0o600,ssh2::OpenType::File).map_err(err)?;
-        let copied=std::io::copy(&mut (&mut source).take(metadata.len()+1),&mut file).map_err(err)?;
+        let total = metadata.len();
+        let mut reader = (&mut source).take(total + 1);
+        let mut buffer = vec![0; 128 * 1024];
+        let mut copied = 0;
+        let mut last_percent = 0;
+        if let Some(channel) = &progress {
+          let _ = channel.send(UploadProgress { sent: 0, total });
+        }
+        loop {
+          let count = reader.read(&mut buffer).map_err(err)?;
+          if count == 0 { break; }
+          file.write_all(&buffer[..count]).map_err(err)?;
+          copied += count as u64;
+          let percent = copied * 100 / total.max(1);
+          if percent != last_percent && copied <= total {
+            last_percent = percent;
+            if let Some(channel) = &progress {
+              let _ = channel.send(UploadProgress { sent: copied, total });
+            }
+          }
+        }
         if copied!=metadata.len() || source.metadata().map_err(err)?.modified().ok()!=metadata.modified().ok(){return Err("Source file changed during upload. Retry after it finishes saving.".into());}
         file.close().map_err(err)?;
         // No overwrite flags: a concurrently created destination must remain intact.

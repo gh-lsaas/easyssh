@@ -47,6 +47,7 @@ enum Action {
   Files(
     files::FileRequest,
     mpsc::Sender<Result<serde_json::Value, String>>,
+    Option<tauri::ipc::Channel<files::UploadProgress>>,
   ),
 }
 #[derive(Clone, Serialize)]
@@ -412,9 +413,9 @@ fn run_session(
           pending.extend(bytes);
         }
         Ok(Action::Resize(c, r)) => size = Some((c, r)),
-        Ok(Action::Files(request, reply)) => {
+        Ok(Action::Files(request, reply, progress)) => {
           session.set_blocking(true);
-          let result = files::remote_operation(&session, request, Some(sudo_password));
+          let result = files::remote_operation(&session, request, Some(sudo_password), progress);
           session.set_blocking(false);
           let _ = reply.send(result);
         }
@@ -555,6 +556,7 @@ pub fn run() {
       local::list_shells,
       local::connect_local,
       files::file_request,
+      files::upload_file,
       list_profiles,
       has_sudo_secret,
       has_saved_secret,

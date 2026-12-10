@@ -1,7 +1,7 @@
 import { save } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { writeFile } from '@tauri-apps/plugin-fs';
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 type FileEntry = {name:string;path:string;directory:boolean;size:number|null};
 type Directory = {path:string;parent:string;entries:FileEntry[]};
 type Document = {path:string;content:string;revision:string};
@@ -19,6 +19,7 @@ export class FileEditor {
   private area: HTMLTextAreaElement;
   private saveButton: HTMLButtonElement;
   private status: HTMLElement;
+  private uploadProgress: HTMLProgressElement;
   private title: HTMLElement;
   private fileName: HTMLElement;
   constructor(private panel:HTMLElement,private hooks:Hooks) {
@@ -27,6 +28,11 @@ export class FileEditor {
       <div class="file-workspace"><nav id="file-list" aria-label="Files"></nav><section class="text-editor"><div class="editor-toolbar"><span id="file-name">No file open</span><button id="file-save" class="primary" disabled title="Save (Ctrl+S)">Save</button></div><textarea id="file-content" aria-label="File content" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" wrap="off" disabled placeholder="Choose a text file to edit"></textarea></section></div><p id="file-status" role="status">UTF-8 text · Maximum 1 MiB</p>`;
     const q = <T extends HTMLElement>(selector:string)=>panel.querySelector<T>(selector)!;
     this.path=q<HTMLInputElement>('#files-path');this.area=q<HTMLTextAreaElement>('#file-content');this.saveButton=q<HTMLButtonElement>('#file-save');this.status=q('#file-status');this.title=q('#files-target');this.fileName=q('#file-name');
+    this.uploadProgress = document.createElement('progress');
+    this.uploadProgress.id = 'file-upload-progress';
+    this.uploadProgress.setAttribute('aria-label', 'File upload progress');
+    this.uploadProgress.hidden = true;
+    this.status.before(this.uploadProgress);
     q('#files-close').onclick=()=>{void this.close();};
     q<HTMLFormElement>('.file-path-form').onsubmit=e=>{e.preventDefault();void this.list(this.path.value);};
     q('#files-parent').onclick=()=>{if(this.directory)void this.list(this.directory.parent);};
@@ -65,15 +71,52 @@ export class FileEditor {
     if(this.busy||this.saving||!this.directory)return;
     const directory=this.directory,session=this.session;
     if(!await this.hooks.confirm('Upload files?',`Upload ${paths.length} file(s) to ${directory.path}? Existing files are kept. Rename a file before uploading a replacement.`))return;
-    if(session!==this.session)return;
-    this.busy=true;
-    try{
-      for(const path of paths){
-        const name=path.split(/[\\/]/).pop()!;this.status.textContent=`Uploading ${name}…`;
-        await this.request({operation:'upload',path:directory.path,name,source:path});
+    if (session !== this.session || directory !== this.directory || this.busy || this.saving) return;
+    this.busy = true;
+    let completed = 0;
+    let failure: string | undefined;
+    this.uploadProgress.hidden = false;
+    try {
+      for (const source of paths) {
+        if (session !== this.session) break;
+        const name = source.split(/[\\/]/).pop()!;
+        const label = `Uploading ${name} (${completed + 1}/${paths.length})`;
+        this.status.textContent = label;
+        this.uploadProgress.removeAttribute('value');
+        const progress = new Channel<{sent: number; total: number}>();
+        progress.onmessage = ({sent, total}) => {
+          if (session !== this.session) return;
+          if (sent === total) {
+            this.uploadProgress.removeAttribute('value');
+            this.status.textContent = `Finalizing ${name}…`;
+          } else {
+            this.uploadProgress.max = total;
+            this.uploadProgress.value = sent;
+            this.status.textContent = `${label} · ${Math.floor(sent * 100 / total)}%`;
+          }
+        };
+        try {
+          await invoke('upload_file', {sessionId: session, path: directory.path, name, source, progress});
+          completed++;
+        } finally {
+          progress.onmessage = () => {};
+        }
       }
-      this.status.textContent='Upload complete';
-    }catch(e){this.hooks.notify(e);}finally{this.busy=false;await this.list(directory.path);}
+    } catch (error) {
+      failure = String(error);
+      this.hooks.notify(error);
+    } finally {
+      this.uploadProgress.hidden = true;
+      this.busy = false;
+      if (session === this.session) {
+        await this.list(directory.path);
+        if (session === this.session) {
+          this.status.textContent = failure
+            ? `Uploaded ${completed}/${paths.length} · ${failure}`
+            : `Uploaded ${completed} of ${paths.length} files`;
+        }
+      }
+    }
   }
   private dirty(){return !!this.document&&this.area.value!==this.document.original;}
   private refreshDirty(){this.saveButton.disabled=this.saving||this.area.readOnly||!this.dirty();this.fileName.textContent=this.document?`${this.document.path}${this.dirty()?' • Unsaved':''}`:'No file open';}
